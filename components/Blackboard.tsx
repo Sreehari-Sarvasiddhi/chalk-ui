@@ -15,6 +15,13 @@ export const Blackboard = () => {
   const [activeLine, setActiveLine] = useState<number[] | null>(null);
   const [lastPoint, setLastPoint] = useState<{ x: number; y: number } | null>(null);
   const [lastTime, setLastTime] = useState<number>(0);
+  const [fontsLoaded, setFontsLoaded] = useState(false);
+  
+  // Interactive Active Recall Challenge states
+  const [challengeActive, setChallengeActive] = useState(false);
+  const [challengeSolved, setChallengeSolved] = useState(false);
+  const [challengePrompt, setChallengePrompt] = useState('');
+  const [challengeGuidePoints, setChallengeGuidePoints] = useState<number[] | null>(null);
 
   const {
     isThinking,
@@ -42,6 +49,27 @@ export const Blackboard = () => {
     setEraserDust
   } = useChalkStore();
 
+  // Monitor font downloading to ensure cursive blackboard texts redraw instantly once loaded
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'fonts' in document) {
+      document.fonts.load('1em Caveat').then(() => {
+        setFontsLoaded(true);
+      });
+    }
+  }, []);
+
+  // Trigger Dijkstra interactive challenge at step index 2 (solving step)
+  useEffect(() => {
+    if (mode === 'classroom' && lesson && lesson.meta && lesson.meta.topic.toLowerCase().includes('dijkstra')) {
+      if (currentStepIndex === 2 && !challengeSolved && !challengeActive) {
+        useChalkStore.getState().pause();
+        setChallengeActive(true);
+        setChallengePrompt('Trace the shortest path edge from Node A to Node C in Sandbox Mode to unlock the path calculation!');
+        setChallengeGuidePoints([400, 280, 650, 380]);
+      }
+    }
+  }, [currentStepIndex, lesson, mode, challengeSolved, challengeActive]);
+
   const chalkColors: Record<string, string> = {
     white: '#e8e4dc',
     cyan: '#64DFDF',
@@ -55,19 +83,33 @@ export const Blackboard = () => {
     chalkAudio.setEnabled(soundEnabled);
   }, [soundVolume, soundEnabled]);
 
-  // Adjust Stage dimensions to fit viewport borderless
+  // Adjust Stage dimensions to fit viewport dynamically
   useEffect(() => {
     const handleResize = () => {
-      if (typeof window !== 'undefined') {
+      if (containerRef.current) {
         setStageSize({
-          width: window.innerWidth,
-          height: window.innerHeight,
+          width: containerRef.current.clientWidth,
+          height: containerRef.current.clientHeight,
         });
       }
     };
-    window.addEventListener('resize', handleResize);
+
+    const observer = new ResizeObserver(() => {
+      handleResize();
+    });
+
+    if (containerRef.current) {
+      observer.observe(containerRef.current);
+    }
+
+    // Trigger initial calculation
     handleResize();
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener('resize', handleResize);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', handleResize);
+    };
   }, []);
 
   // Update spotlight overlay coordinates in CSS
@@ -126,24 +168,41 @@ export const Blackboard = () => {
     }
   }, [lesson, isPlaying, currentStepIndex, currentTime, mode]);
 
-  // Sync Camera movements from timeline steps
+  const baseW = 1600;
+  const baseH = 800;
+  const scaleX = stageSize.width / baseW;
+  const scaleY = stageSize.height / baseH;
+  const responsiveScale = Math.min(scaleX, scaleY) || 1;
+
+  // Sync Camera movements and apply compound scale-to-fit responsive zoom
   useEffect(() => {
     if (mode === 'classroom' && lesson) {
       const currentStep = lesson.content.timeline[currentStepIndex];
       if (currentStep?.cameraWork) {
         const work = currentStep.cameraWork;
-        const targetX = Array.isArray(work.target) ? -work.target[0] * (work.zoom || 1) + stageSize.width / 2 : 0;
-        const targetY = Array.isArray(work.target) ? -work.target[1] * (work.zoom || 1) + stageSize.height / 2 : 0;
+        const compoundZoom = (work.zoom || 1) * responsiveScale;
+        const targetX = Array.isArray(work.target) ? -work.target[0] * compoundZoom + stageSize.width / 2 : 0;
+        const targetY = Array.isArray(work.target) ? -work.target[1] * compoundZoom + stageSize.height / 2 : 0;
         setCamera({
           x: targetX,
           y: targetY,
-          zoom: work.zoom || 1
+          zoom: compoundZoom
         });
       } else {
-        setCamera({ x: 0, y: 0, zoom: 1 });
+        setCamera({
+          x: (stageSize.width - 1600 * responsiveScale) / 2,
+          y: (stageSize.height - 800 * responsiveScale) / 2,
+          zoom: responsiveScale
+        });
       }
+    } else if (mode === 'sandbox') {
+      setCamera({
+        x: (stageSize.width - 1600 * responsiveScale) / 2,
+        y: (stageSize.height - 800 * responsiveScale) / 2,
+        zoom: responsiveScale
+      });
     }
-  }, [lesson, currentStepIndex, stageSize, mode, setCamera]);
+  }, [lesson, currentStepIndex, stageSize, mode, responsiveScale, setCamera]);
 
   // ── Drawing coordinate calculations for sandbox mode ──
   const getStageRelativePointer = (e: any) => {
@@ -264,10 +323,11 @@ export const Blackboard = () => {
     <div
       ref={containerRef}
       onMouseMove={handleMouseMoveSpotlight}
-      className={`absolute inset-0 w-screen h-screen overflow-hidden ${getCursorClass()}`}
+      className={`absolute inset-0 w-full h-full overflow-hidden ${getCursorClass()}`}
       style={{
         background: theme.surface,
         transition: 'background 0.5s cubic-bezier(0.16, 1, 0.3, 1)',
+        touchAction: 'none',
       }}
     >
       {/* ── Visual Blackboard Frame boundary borders ── */}
@@ -306,17 +366,42 @@ export const Blackboard = () => {
           <Group x={camera.x} y={camera.y} scaleX={camera.zoom} scaleY={camera.zoom}>
             
             {/* Classroom AI Visual Actions */}
-            {mode === 'classroom' && lesson && (
-              <Group>
-                {lesson.content.timeline[currentStepIndex]?.visuals.map(action => (
-                  <ActionRenderer
-                    key={action.id}
-                    action={action}
-                    localTime={currentTime - (lesson.content.timeline[currentStepIndex]?.startTime || 0)}
-                  />
-                ))}
-              </Group>
-            )}
+            {mode === 'classroom' && lesson && (() => {
+              // 1. Scan backward from currentStepIndex to find the last step containing a wipe command
+              let lastWipeStepIndex = 0;
+              for (let i = currentStepIndex; i >= 0; i--) {
+                const step = lesson.content.timeline[i];
+                if (step && step.visuals.some(v => v.type === 'wipe' || v.id.includes('wipe'))) {
+                  lastWipeStepIndex = i;
+                  break;
+                }
+              }
+
+              // 2. Render all visuals since that last wipe step index up to currentStepIndex
+              const cumulativeElements: React.ReactNode[] = [];
+              for (let i = lastWipeStepIndex; i <= currentStepIndex; i++) {
+                const step = lesson.content.timeline[i];
+                if (!step) continue;
+                
+                const isActiveStep = i === currentStepIndex;
+                const stepLocalTime = isActiveStep 
+                  ? currentTime - step.startTime 
+                  : Infinity; // Preceding drawings are fully drawn
+
+                step.visuals.forEach(action => {
+                  // Don't render the wipe action itself as a physical chalk line
+                  if (action.type === 'wipe' || action.id.includes('wipe')) return;
+                  cumulativeElements.push(
+                    <ActionRenderer
+                      key={action.id}
+                      action={action}
+                      localTime={stepLocalTime}
+                    />
+                  );
+                });
+              }
+              return <Group>{cumulativeElements}</Group>;
+            })()}
 
             {/* Hand-drawn custom sandbox lines */}
             {sandboxLines.map((line, idx) => (
@@ -371,6 +456,18 @@ export const Blackboard = () => {
                 />
               </Group>
             )}
+            
+            {/* Draw active recall guide points if sandbox challenge is active */}
+            {challengeActive && challengeGuidePoints && (
+              <Line
+                points={challengeGuidePoints}
+                stroke="#FF5C8A"
+                strokeWidth={3}
+                dash={[15, 10]}
+                lineCap="round"
+                opacity={0.35}
+              />
+            )}
           </Group>
 
           {/* Fallback Board Overlay Message */}
@@ -414,6 +511,85 @@ export const Blackboard = () => {
           )}
         </Layer>
       </Stage>
+
+      {/* 🧠 Interactive "Draw-to-Verify" Active Recall Recall Overlay */}
+      {challengeActive && (
+        <div className="absolute top-20 left-1/2 transform -translate-x-1/2 z-40 w-full max-w-md p-5 rounded-2xl glass border shadow-2xl flex flex-col gap-3 animate-slide-up text-center animate-pulse-border"
+          style={{ borderColor: challengeSolved ? '#72d9b0' : 'rgba(255,255,255,0.08)', background: 'rgba(12, 18, 15, 0.90)', backdropFilter: 'blur(16px)' }}
+        >
+          <div className="flex items-center justify-center gap-2">
+            <span className="text-xl">{challengeSolved ? '🎉' : '🧠'}</span>
+            <span className="text-xs font-mono uppercase tracking-widest text-[#72d9b0]">
+              Active Recall Challenge
+            </span>
+          </div>
+          <p className="text-[13px] text-white/80 font-medium px-2 leading-relaxed">
+            {challengePrompt}
+          </p>
+          
+          {!challengeSolved ? (
+            <div className="flex gap-2 justify-center mt-1">
+              {mode !== 'sandbox' ? (
+                <button
+                  onClick={() => {
+                    useChalkStore.getState().setMode('sandbox');
+                    useChalkStore.getState().setSelectedChalk('pink');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[var(--teal)] text-[#0d1f14] font-bold text-xs hover:scale-105 transition-all cursor-pointer shadow-lg shadow-[var(--teal-glow)]"
+                >
+                  ✍️ Enter Sandbox Draw Mode
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    const state = useChalkStore.getState();
+                    const lines = state.sandboxLines;
+                    let foundMatch = false;
+                    
+                    if (lines.length > 0) {
+                      // Validate if any drawn sandbox line spans close to A (400, 280) and C (650, 380)
+                      foundMatch = lines.some(line => {
+                        const pts = line.points;
+                        if (pts.length < 4) return false;
+                        const startX = pts[0];
+                        const startY = pts[1];
+                        const endX = pts[pts.length - 2];
+                        const endY = pts[pts.length - 1];
+                        
+                        const startDistA = Math.sqrt((startX - 400)**2 + (startY - 280)**2);
+                        const endDistC = Math.sqrt((endX - 650)**2 + (endY - 380)**2);
+                        const startDistC = Math.sqrt((startX - 650)**2 + (startY - 380)**2);
+                        const endDistA = Math.sqrt((endX - 400)**2 + (endY - 280)**2);
+                        
+                        return (startDistA < 50 && endDistC < 50) || (startDistC < 50 && endDistA < 50);
+                      });
+                    }
+                    
+                    if (foundMatch) {
+                      setChallengeSolved(true);
+                      chalkAudio.chalkTap();
+                      setTimeout(() => {
+                        useChalkStore.getState().setMode('classroom');
+                        useChalkStore.getState().play();
+                        setChallengeActive(false);
+                      }, 2000);
+                    } else {
+                      alert('Trace the dotted guidelines linking Node A and Node C in Sandbox mode, then click verify!');
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-pink-500 text-white font-bold text-xs hover:scale-105 transition-all cursor-pointer shadow-lg shadow-pink-500/25"
+                >
+                  🔍 Verify Drawing
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="text-xs text-[#72d9b0] font-bold py-1 animate-pulse">
+              ✓ Correct! Resuming timeline lecture...
+            </div>
+          )}
+        </div>
+      )}
 
     </div>
   );

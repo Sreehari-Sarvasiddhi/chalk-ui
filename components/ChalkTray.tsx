@@ -56,7 +56,7 @@ export const ChalkTray = () => {
 
   return (
     <div
-      className={`relative w-[420px] h-[68px] flex items-center justify-between px-6 rounded-2xl select-none transition-all duration-300 flex-shrink-0 ${
+      className={`relative w-[300px] h-[58px] flex items-center justify-between px-4 rounded-2xl select-none transition-all duration-300 flex-shrink-0 ${
         isShaking ? 'animate-[bounce_0.2s_infinite]' : ''
       }`}
       style={{
@@ -68,10 +68,12 @@ export const ChalkTray = () => {
       }}
     >
       {/* Left Side: 4 Carved Cylindrical Chalk Sticks */}
-      <div className="flex items-center gap-[16px] h-full flex-1">
+      <div className="flex items-center gap-[10px] h-full flex-1">
         {Object.keys(chalkColors).map((colorKey) => {
           const isActive = selectedChalk === colorKey && !eraserActive && mode === 'sandbox';
-          const heightPx = chalkLengths[colorKey];
+          const currentLen = chalkLengths[colorKey]; // 18 to 80
+          // Linear mapping: map [18, 80] range to [14, 36] visual height range
+          const visualHeight = 14 + ((currentLen - 18) / 62) * 22;
           
           return (
             <button
@@ -81,18 +83,17 @@ export const ChalkTray = () => {
                 setSelectedChalk(colorKey as any);
                 setEraserActive(false);
               }}
-              className={`relative w-[13px] rounded-t-md hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer ${
+              className={`relative w-[12px] rounded-t-md hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer ${
                 isActive ? 'shadow-[0_0_12px_rgba(255,255,255,0.6)] ring-1 ring-white/50' : 'opacity-85'
               }`}
               style={{
-                height: `${heightPx}px`,
-                maxHeight: '48px',
+                height: `${visualHeight}px`,
                 background: `linear-gradient(90deg, ${chalkColors[colorKey]} 0%, ${chalkColors[colorKey]}dd 60%, ${chalkColors[colorKey]}77 100%)`,
                 boxShadow: isActive
                   ? `0 -2px 10px ${chalkColors[colorKey]}bb, inset 0 1px 1px rgba(255,255,255,0.4)`
                   : 'inset 0 1px 1px rgba(255,255,255,0.2), 0 3px 6px rgba(0,0,0,0.4)',
                 alignSelf: 'end',
-                marginBottom: '10px'
+                marginBottom: '8px'
               }}
               title={`Select ${colorKey} chalkstick`}
             />
@@ -101,7 +102,7 @@ export const ChalkTray = () => {
       </div>
 
       {/* Divider Joint */}
-      <div className="w-[3px] h-[50px] bg-black/40 border-r border-white/5 rounded mx-2" />
+      <div className="w-[3px] h-[36px] bg-black/40 border-r border-white/5 rounded mx-1.5" />
 
       {/* Right Side: Felt Eraser Well */}
       <div className="flex items-center justify-center flex-1 h-full relative">
@@ -111,7 +112,7 @@ export const ChalkTray = () => {
             setMode('sandbox');
             setEraserActive(true);
           }}
-          className={`relative w-[130px] h-[28px] rounded transition-all duration-200 cursor-pointer select-none ${
+          className={`relative w-[95px] h-[26px] rounded transition-all duration-200 cursor-pointer select-none ${
             eraserActive && mode === 'sandbox'
               ? 'shadow-[0_0_15px_rgba(255,255,255,0.4)] border border-white/40 scale-105'
               : 'hover:scale-[1.02]'
@@ -136,8 +137,14 @@ export const ChalkTray = () => {
             <div className="h-[3px] bg-[#545d63]" />
           </div>
 
-          <span className="absolute inset-0 flex items-center justify-center font-display font-semibold text-[8px] tracking-[0.18em] text-[#1c0e06] opacity-50 select-none">
-            G LAB ERASER
+          <span 
+            className="absolute inset-0 flex items-center justify-center font-display font-bold text-[9px] tracking-[0.16em] select-none"
+            style={{
+              color: 'rgba(238, 230, 218, 0.85)',
+              textShadow: '0 -1px 0 rgba(0,0,0,0.65), 0 1px 1px rgba(255,255,255,0.08)'
+            }}
+          >
+            ERASER
           </span>
         </button>
 

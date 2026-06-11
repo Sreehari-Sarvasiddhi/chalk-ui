@@ -49,6 +49,34 @@ export const ChalkDustParticles: React.FC = () => {
     let particles: Particle[] = [];
     const maxAmbientParticles = 60;
 
+    // Pre-rendered offscreen sprite canvases to avoid expensive CPU createRadialGradient calls inside 60fps loop
+    const sprites: Record<string, HTMLCanvasElement> = {};
+    const spriteColors = {
+      white: 'rgba(232, 228, 220, 1)',
+      cyan: 'rgba(100, 223, 223, 1)',
+      yellow: 'rgba(255, 209, 102, 1)',
+      pink: 'rgba(255, 92, 138, 1)',
+      eraser: 'rgba(235, 235, 235, 1)'
+    };
+
+    Object.entries(spriteColors).forEach(([key, color]) => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const sCtx = c.getContext('2d');
+      if (sCtx) {
+        const grad = sCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+        grad.addColorStop(0, color);
+        grad.addColorStop(0.3, color.replace('1)', '0.8)'));
+        grad.addColorStop(1, color.replace('1)', '0)'));
+        sCtx.fillStyle = grad;
+        sCtx.beginPath();
+        sCtx.arc(32, 32, 32, 0, Math.PI * 2);
+        sCtx.fill();
+      }
+      sprites[key] = c;
+    });
+
     const resizeCanvas = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
@@ -268,39 +296,27 @@ export const ChalkDustParticles: React.FC = () => {
       }
       particles = activeParticles;
 
-      // ─── 5. Radial Glow Rendering ───
+      // ─── 5. High-Performance Radial Glow Sprite Rendering ───
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
-        ctx.save();
-        ctx.beginPath();
-
-        if (p.type === 'ambient') {
-          const radGrd = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size);
-          radGrd.addColorStop(0, p.color);
-          radGrd.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = radGrd;
-          ctx.arc(p.x, p.y, p.size * 2, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (p.type === 'spark') {
-          // Intense glowing sparks
-          const radGrd = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size * 1.4);
-          radGrd.addColorStop(0, p.color);
-          radGrd.addColorStop(0.3, p.color);
-          radGrd.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = radGrd;
-          ctx.arc(p.x, p.y, p.size * 3, 0, Math.PI * 2);
-          ctx.fill();
+        
+        let sprite: HTMLCanvasElement | null = null;
+        if (p.type === 'ambient' || p.type === 'spark') {
+          if (p.color.includes('232')) sprite = sprites.white;
+          else if (p.color.includes('100')) sprite = sprites.cyan;
+          else if (p.color.includes('209')) sprite = sprites.yellow;
+          else sprite = sprites.pink;
         } else if (p.type === 'eraser') {
-          // Puffy felt dust clouds
-          const radGrd = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size * 1.2);
-          radGrd.addColorStop(0, `rgba(235, 235, 235, ${p.opacity})`);
-          radGrd.addColorStop(0.5, `rgba(200, 200, 200, ${p.opacity * 0.45})`);
-          radGrd.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = radGrd;
-          ctx.arc(p.x, p.y, p.size * 2.8, 0, Math.PI * 2);
-          ctx.fill();
+          sprite = sprites.eraser;
         }
-        ctx.restore();
+
+        if (sprite) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, p.type === 'ambient' ? p.opacity * 0.8 : p.opacity));
+          const drawSize = p.type === 'ambient' ? p.size * 1.8 : (p.type === 'spark' ? p.size * 2.6 : p.size * 2.4);
+          ctx.drawImage(sprite, p.x - drawSize, p.y - drawSize, drawSize * 2, drawSize * 2);
+          ctx.restore();
+        }
       }
 
       animationFrameId = requestAnimationFrame(animate);

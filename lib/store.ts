@@ -33,8 +33,10 @@ interface ChalkState {
   camera: { x: number; y: number; zoom: number };
   chalkLengths: Record<string, number>;
   eraserDust: number;
+  currentSpokenCharIndex: number;
   wearDownChalk: (color: string, amount: number) => void;
   setEraserDust: (dust: number) => void;
+  setCurrentSpokenCharIndex: (charIndex: number) => void;
 
   // Existing classroom actions
   setLesson: (lesson: Lesson | null) => void;
@@ -89,6 +91,7 @@ export const useChalkStore = create<ChalkState>((set) => ({
   camera: { x: 0, y: 0, zoom: 1 },
   chalkLengths: { white: 80, cyan: 80, yellow: 80, pink: 80 },
   eraserDust: 15,
+  currentSpokenCharIndex: 0,
 
   setLesson: (lesson) => set({ 
     lesson, 
@@ -96,13 +99,14 @@ export const useChalkStore = create<ChalkState>((set) => ({
     currentTime: 0, 
     maxTimeReached: 0,
     isPlaying: !!lesson, 
-    isThinking: false 
+    isThinking: false,
+    currentSpokenCharIndex: 0
   }),
 
   setThinking: (isThinking) => set({ isThinking }),
   play: () => set({ isPlaying: true }),
   pause: () => set({ isPlaying: false }),
-  reset: () => set({ currentTime: 0, currentStepIndex: 0, isPlaying: false }),
+  reset: () => set({ currentTime: 0, currentStepIndex: 0, isPlaying: false, currentSpokenCharIndex: 0 }),
 
   updateTime: (delta) => set((state) => {
     if (!state.isPlaying) return state;
@@ -110,14 +114,6 @@ export const useChalkStore = create<ChalkState>((set) => ({
     const maxTime = Math.max(state.maxTimeReached, newTime);
     
     if (state.lesson) {
-      const nextStep = state.lesson.content.timeline[state.currentStepIndex + 1];
-      if (nextStep && newTime >= nextStep.startTime) {
-        return { 
-          currentTime: newTime, 
-          currentStepIndex: state.currentStepIndex + 1,
-          maxTimeReached: maxTime
-        };
-      }
       if (newTime >= state.lesson.meta.totalDuration) {
         return { 
           currentTime: state.lesson.meta.totalDuration, 
@@ -125,6 +121,24 @@ export const useChalkStore = create<ChalkState>((set) => ({
           maxTimeReached: Math.max(state.maxTimeReached, state.lesson.meta.totalDuration)
         };
       }
+
+      // Perform a search to find the correct active step index for the new time
+      let targetIndex = 0;
+      const timeline = state.lesson.content.timeline;
+      for (let i = timeline.length - 1; i >= 0; i--) {
+        if (newTime >= timeline[i].startTime) {
+          targetIndex = i;
+          break;
+        }
+      }
+
+      const indexChanged = targetIndex !== state.currentStepIndex;
+      return {
+        currentTime: newTime,
+        currentStepIndex: targetIndex,
+        maxTimeReached: maxTime,
+        ...(indexChanged ? { currentSpokenCharIndex: 0 } : {})
+      };
     }
     return { currentTime: newTime, maxTimeReached: maxTime };
   }),
@@ -146,7 +160,7 @@ export const useChalkStore = create<ChalkState>((set) => ({
       }
     }
 
-    return { currentTime: targetTime, currentStepIndex: stepIndex };
+    return { currentTime: targetTime, currentStepIndex: stepIndex, currentSpokenCharIndex: 0 };
   }),
 
   setPlaybackSpeed: (playbackSpeed) => set({ playbackSpeed }),
@@ -161,6 +175,7 @@ export const useChalkStore = create<ChalkState>((set) => ({
     }
   })),
   setEraserDust: (eraserDust) => set({ eraserDust }),
+  setCurrentSpokenCharIndex: (currentSpokenCharIndex) => set({ currentSpokenCharIndex }),
 
   setMode: (mode) => set({ mode }),
   setSelectedChalk: (selectedChalk) => set({ selectedChalk, eraserActive: false }),

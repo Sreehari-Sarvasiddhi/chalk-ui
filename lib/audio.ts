@@ -6,6 +6,10 @@ class ChalkAudioSynthesizer {
   private soundEnabled: boolean = true;
   private soundVolume: number = 0.6;
 
+  // Cached noise buffers to prevent garbage collection pauses
+  private cachedWhiteNoiseBuffer: AudioBuffer | null = null;
+  private cachedBrownNoiseBuffer: AudioBuffer | null = null;
+
   // Active draw nodes
   private scratchGain: GainNode | null = null;
   private scratchBPF: BiquadFilterNode | null = null;
@@ -34,6 +38,10 @@ class ChalkAudioSynthesizer {
       this.masterVolume = this.ctx.createGain();
       this.masterVolume.gain.setValueAtTime(this.soundVolume, this.ctx.currentTime);
       this.masterVolume.connect(this.ctx.destination);
+
+      // Pre-allocate noise buffers on main thread initialization
+      this.cachedWhiteNoiseBuffer = this.createWhiteNoiseBuffer();
+      this.cachedBrownNoiseBuffer = this.createBrownNoiseBuffer();
     } catch (e) {
       console.error("Failed to initialize AudioContext", e);
     }
@@ -89,9 +97,9 @@ class ChalkAudioSynthesizer {
 
     try {
       const t = this.ctx.currentTime;
-      // White noise generator
+      // White noise generator (using cached buffer if available)
       this.scratchNoiseSource = this.ctx.createBufferSource();
-      this.scratchNoiseSource.buffer = this.createWhiteNoiseBuffer();
+      this.scratchNoiseSource.buffer = this.cachedWhiteNoiseBuffer || this.createWhiteNoiseBuffer();
       this.scratchNoiseSource.loop = true;
 
       // Bandpass filter (Q = 18 for calcium carbonate squeak)
@@ -175,41 +183,51 @@ class ChalkAudioSynthesizer {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
 
-    if (this.scratchGain) this.scratchGain.gain.setTargetAtTime(0, t, 0.03);
-    if (this.scratchRumbleGain) this.scratchRumbleGain.gain.setTargetAtTime(0, t, 0.03);
+    const gain = this.scratchGain;
+    const rumbleGain = this.scratchRumbleGain;
+    const noiseSource = this.scratchNoiseSource;
+    const rumble = this.scratchRumble;
+    const bpf = this.scratchBPF;
+    const lfo = (this as any).scratchLfoNode;
+    const lfoGain = (this as any).scratchLfoGainNode;
+
+    if (gain) gain.gain.setTargetAtTime(0, t, 0.03);
+    if (rumbleGain) rumbleGain.gain.setTargetAtTime(0, t, 0.03);
+
+    // Nullify references immediately to avoid double-stops and race conditions
+    this.scratchNoiseSource = null;
+    this.scratchRumble = null;
+    this.scratchBPF = null;
+    this.scratchGain = null;
+    this.scratchRumbleGain = null;
+    (this as any).scratchLfoNode = null;
+    (this as any).scratchLfoGainNode = null;
 
     setTimeout(() => {
       try {
-        if (this.scratchNoiseSource) {
-          this.scratchNoiseSource.stop();
-          this.scratchNoiseSource.disconnect();
-          this.scratchNoiseSource = null;
+        if (noiseSource) {
+          noiseSource.stop();
+          noiseSource.disconnect();
         }
-        if (this.scratchRumble) {
-          this.scratchRumble.stop();
-          this.scratchRumble.disconnect();
-          this.scratchRumble = null;
+        if (rumble) {
+          rumble.stop();
+          rumble.disconnect();
         }
-        if (this.scratchBPF) {
-          this.scratchBPF.disconnect();
-          this.scratchBPF = null;
+        if (bpf) {
+          bpf.disconnect();
         }
-        if (this.scratchGain) {
-          this.scratchGain.disconnect();
-          this.scratchGain = null;
+        if (gain) {
+          gain.disconnect();
         }
-        if (this.scratchRumbleGain) {
-          this.scratchRumbleGain.disconnect();
-          this.scratchRumbleGain = null;
+        if (rumbleGain) {
+          rumbleGain.disconnect();
         }
-        if ((this as any).scratchLfoNode) {
-          (this as any).scratchLfoNode.stop();
-          (this as any).scratchLfoNode.disconnect();
-          (this as any).scratchLfoNode = null;
+        if (lfo) {
+          lfo.stop();
+          lfo.disconnect();
         }
-        if ((this as any).scratchLfoGainNode) {
-          (this as any).scratchLfoGainNode.disconnect();
-          (this as any).scratchLfoGainNode = null;
+        if (lfoGain) {
+          lfoGain.disconnect();
         }
       } catch (e) {}
     }, 60);
@@ -284,7 +302,7 @@ class ChalkAudioSynthesizer {
     try {
       const t = this.ctx.currentTime;
       this.eraseNoiseSource = this.ctx.createBufferSource();
-      this.eraseNoiseSource.buffer = this.createBrownNoiseBuffer();
+      this.eraseNoiseSource.buffer = this.cachedBrownNoiseBuffer || this.createBrownNoiseBuffer();
       this.eraseNoiseSource.loop = true;
 
       // Lowpass filter
@@ -350,31 +368,39 @@ class ChalkAudioSynthesizer {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
 
-    if (this.eraseGain) this.eraseGain.gain.setTargetAtTime(0, t, 0.03);
+    const gain = this.eraseGain;
+    const noiseSource = this.eraseNoiseSource;
+    const lpf = this.eraseLPF;
+    const rumble = (this as any).eraseRumbleNode;
+    const rumbleGain = (this as any).eraseRumbleGainNode;
+
+    if (gain) gain.gain.setTargetAtTime(0, t, 0.03);
+
+    // Nullify references immediately to prevent double-stops and race conditions
+    this.eraseNoiseSource = null;
+    this.eraseLPF = null;
+    this.eraseGain = null;
+    (this as any).eraseRumbleNode = null;
+    (this as any).eraseRumbleGainNode = null;
 
     setTimeout(() => {
       try {
-        if (this.eraseNoiseSource) {
-          this.eraseNoiseSource.stop();
-          this.eraseNoiseSource.disconnect();
-          this.eraseNoiseSource = null;
+        if (noiseSource) {
+          noiseSource.stop();
+          noiseSource.disconnect();
         }
-        if (this.eraseLPF) {
-          this.eraseLPF.disconnect();
-          this.eraseLPF = null;
+        if (lpf) {
+          lpf.disconnect();
         }
-        if (this.eraseGain) {
-          this.eraseGain.disconnect();
-          this.eraseGain = null;
+        if (gain) {
+          gain.disconnect();
         }
-        if ((this as any).eraseRumbleNode) {
-          (this as any).eraseRumbleNode.stop();
-          (this as any).eraseRumbleNode.disconnect();
-          (this as any).eraseRumbleNode = null;
+        if (rumble) {
+          rumble.stop();
+          rumble.disconnect();
         }
-        if ((this as any).eraseRumbleGainNode) {
-          (this as any).eraseRumbleGainNode.disconnect();
-          (this as any).eraseRumbleGainNode = null;
+        if (rumbleGain) {
+          rumbleGain.disconnect();
         }
       } catch (e) {}
     }, 60);

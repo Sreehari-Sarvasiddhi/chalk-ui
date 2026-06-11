@@ -2,11 +2,9 @@
 
 import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { InputBar } from '@/components/InputBar';
-import { ChalkTray } from '@/components/ChalkTray';
 import { NarrationEngine } from '@/components/NarrationEngine';
 import { SettingsPanel } from '@/components/SettingsPanel';
-import { PlaybackControls } from '@/components/PlaybackControls';
+import { Footer } from '@/components/Footer';
 import { ChalkDustParticles } from '@/components/ChalkDustParticles';
 import { useChalkStore } from '@/lib/store';
 
@@ -35,29 +33,21 @@ const PAGE_THEMES = {
   },
 } as const;
 
-// Narration subtitle floating between board and timeline
-function NarrationSubtitle() {
-  const { lesson, currentStepIndex, narrationVisible, boardTheme } = useChalkStore();
-  const step = lesson?.content.timeline[currentStepIndex];
-  const pt = PAGE_THEMES[boardTheme];
 
-  if (!step || !narrationVisible) return null;
+// Helper utilities for Unicode-safe Base64 URL serialization
+const encodeLesson = (payload: any): string => {
+  const jsonStr = JSON.stringify(payload);
+  return btoa(encodeURIComponent(jsonStr).replace(/%([0-9A-F]{2})/g, (match, p1) => {
+    return String.fromCharCode(parseInt(p1, 16));
+  }));
+};
 
-  return (
-    <div
-      className="w-full max-w-xl text-center px-5 py-3 rounded-xl animate-slide-up shadow-2xl glass font-display border"
-      style={{
-        borderColor: pt.narrationBorder,
-        color: '#f3f1eb',
-        fontSize: '15px',
-        fontWeight: 500,
-        lineHeight: '1.6',
-      }}
-    >
-      {step.narration.text}
-    </div>
-  );
-}
+const decodeLesson = (base64Str: string): any => {
+  const jsonStr = decodeURIComponent(Array.prototype.map.call(atob(base64Str), (c) => {
+    return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+  }).join(''));
+  return JSON.parse(jsonStr);
+};
 
 export default function Home() {
   const { 
@@ -68,10 +58,68 @@ export default function Home() {
     setMode, 
     undo, 
     redo, 
-    clearSandbox 
+    clearSandbox,
+    lesson,
+    setLesson,
+    isThinking,
+    setThinking,
+    sandboxLines,
+    setSandboxLines
   } = useChalkStore();
+  
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   const pt = PAGE_THEMES[boardTheme];
+
+  // Hydrate store from URL share hash link if present on startup
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const handleHashChange = () => {
+        const hash = window.location.hash;
+        if (hash.startsWith('#lesson=')) {
+          try {
+            const base64Str = hash.substring(8);
+            const decoded = decodeLesson(base64Str);
+            if (decoded.type === 'classroom' && decoded.lesson) {
+              setLesson(decoded.lesson);
+              setMode('classroom');
+            } else if (decoded.type === 'sandbox' && decoded.sandboxLines) {
+              setSandboxLines(decoded.sandboxLines);
+              setMode('sandbox');
+            }
+          } catch (err) {
+            console.error('Failed to decode shared lesson link:', err);
+          }
+        }
+      };
+
+      handleHashChange();
+      window.addEventListener('hashchange', handleHashChange);
+      return () => window.removeEventListener('hashchange', handleHashChange);
+    }
+  }, [setLesson, setSandboxLines, setMode]);
+
+  // Copy shareable Base64 compressed link to user clipboard
+  const handleShare = () => {
+    let payload = null;
+    if (mode === 'classroom' && lesson) {
+      payload = { type: 'classroom', lesson };
+    } else if (mode === 'sandbox' && sandboxLines.length > 0) {
+      payload = { type: 'sandbox', sandboxLines };
+    }
+
+    if (!payload) return;
+
+    try {
+      const base64Str = encodeLesson(payload);
+      const shareUrl = `${window.location.origin}${window.location.pathname}#lesson=${base64Str}`;
+      navigator.clipboard.writeText(shareUrl);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 2000);
+    } catch (err) {
+      console.error('Failed to write shared board link:', err);
+    }
+  };
 
   useEffect(() => {
     let lastTime = performance.now();
@@ -137,7 +185,7 @@ export default function Home() {
       </div>
 
       {/* ── Glassmorphic HUD Header ── */}
-      <header className="relative z-20 flex items-center justify-between px-8 py-4 flex-shrink-0">
+      <header className="relative z-20 flex items-center justify-between px-8 py-2 flex-shrink-0">
         <div className="flex items-center gap-3">
           <div className="relative w-9 h-9 flex items-center justify-center">
             <div className="absolute inset-0 rounded-xl"
@@ -216,6 +264,33 @@ export default function Home() {
         </div>
 
         <div className="flex items-center gap-3">
+          {/* Share Link Button */}
+          {((mode === 'classroom' && lesson) || (mode === 'sandbox' && sandboxLines.length > 0)) && (
+            <button
+              onClick={handleShare}
+              title="Share visual lesson board link"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer bg-white/5 text-white/70 hover:text-white hover:bg-white/10 border"
+              style={{ borderColor: shareCopied ? '#72d9b0' : 'rgba(255,255,255,0.08)', color: shareCopied ? '#72d9b0' : '' }}
+            >
+              {shareCopied ? (
+                <>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                  Copied!
+                </>
+              ) : (
+                <>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                  </svg>
+                  Share Link
+                </>
+              )}
+            </button>
+          )}
+
           {/* Settings trigger */}
           <button
             id="settings-btn"
@@ -229,7 +304,7 @@ export default function Home() {
               <circle cx="12" cy="12" r="3"/>
             </svg>
           </button>
-
+ 
           <div className="flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold glass border"
             style={{ borderColor: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.45)' }}>
             <span className="w-1.5 h-1.5 rounded-full bg-[#72d9b0]"
@@ -238,23 +313,116 @@ export default function Home() {
           </div>
         </div>
       </header>
-
+ 
       {/* ── Blackboard Stage Slate Canvas Backdrop ── */}
-      <div className="z-10 flex-1 min-h-0 flex items-start justify-center">
+      <div className="z-10 flex-1 min-h-0 flex items-start justify-center relative">
         <Blackboard />
+        
+        {/* Curated Lesson Playground Overlay Grid */}
+        {!lesson && !isThinking && mode === 'classroom' && (
+          <div className="absolute inset-0 flex items-center justify-center p-6 z-20 pointer-events-none">
+            <div className="max-w-3xl w-full p-8 rounded-3xl glass border shadow-2xl flex flex-col gap-6 animate-slide-up pointer-events-auto text-center"
+              style={{ 
+                borderColor: 'rgba(255,255,255,0.06)',
+                background: 'rgba(10, 20, 15, 0.45)',
+                backdropFilter: 'blur(16px)'
+              }}
+            >
+              <div>
+                <h2 className="font-display font-bold text-2xl tracking-tight" style={{ color: '#f0ede6' }}>
+                  🏫 Chalkboard Lesson Playground
+                </h2>
+                <p className="text-white/40 text-xs mt-1.5 max-w-xl mx-auto">
+                  Chalk UI compiles and explains concepts visual-sequentially in real-time. Pick a curated starter path below or search a custom concept in the search bar.
+                </p>
+              </div>
+              
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-2">
+                {[
+                  {
+                    title: 'Merge Sort Algorithm',
+                    desc: 'Dividing elements recursively and sorting via continuous array merging.',
+                    color: '#e8b84b',
+                    query: 'Merge Sort',
+                    icon: '📊'
+                  },
+                  {
+                    title: 'Binary Search Tracing',
+                    desc: 'Visualizing O(log N) midpoints and boundary adjustments in sorted list indexes.',
+                    color: '#64DFDF',
+                    query: 'Binary Search',
+                    icon: '🔍'
+                  },
+                  {
+                    title: "Dijkstra's Pathfinding",
+                    desc: 'Greedy calculation of shortest navigation coordinates in a weighted network graph.',
+                    color: '#FF5C8A',
+                    query: 'Dijkstra',
+                    icon: '🕸️'
+                  },
+                  {
+                    title: 'Gravity & Free Fall',
+                    desc: 'Universal gravitational formula details and constant free fall acceleration.',
+                    color: '#72d9b0',
+                    query: 'Gravity Physics',
+                    icon: '🍎'
+                  }
+                ].map((card, idx) => (
+                  <button
+                    key={idx}
+                    onClick={async () => {
+                      setThinking(true);
+                      try {
+                        const res = await fetch(`/api/generate?topic=${encodeURIComponent(card.query)}`);
+                        if (!res.ok) throw new Error('API failed');
+                        const data = await res.json();
+                        setLesson(data);
+                      } catch (err) {
+                        console.warn('API error, falling back locally:', err);
+                        const { generateProceduralLesson } = await import('@/lib/lessonGenerator');
+                        setLesson(generateProceduralLesson(card.query));
+                      } finally {
+                        setThinking(false);
+                      }
+                    }}
+                    className="group text-left p-5 rounded-2xl border transition-all duration-300 hover:scale-[1.02] active:scale-95 cursor-pointer flex gap-4"
+                    style={{
+                      borderColor: 'rgba(255,255,255,0.06)',
+                      background: 'rgba(255,255,255,0.02)',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = 'rgba(255,255,255,0.15)';
+                      e.currentTarget.style.background = 'rgba(255,255,255,0.04)';
+                      e.currentTarget.style.boxShadow = `0 10px 30px rgba(0,0,0,0.15), 0 0 15px ${card.color}15`;
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = 'rgba(255,255,255,0.06)';
+                      e.currentTarget.style.background = 'rgba(255,255,255,0.02)';
+                      e.currentTarget.style.boxShadow = 'none';
+                    }}
+                  >
+                    <div className="w-12 h-12 rounded-xl flex items-center justify-center text-2xl flex-shrink-0"
+                      style={{ background: `${card.color}10`, border: `1px solid ${card.color}25` }}>
+                      {card.icon}
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-sm tracking-tight transition-colors duration-200 group-hover:text-white"
+                        style={{ color: '#eae6df' }}>
+                        {card.title}
+                      </h3>
+                      <p className="text-[11px] text-white/30 leading-normal mt-1 pr-2">
+                        {card.desc}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* ── Bottom floating HUD drawer: subtitle + timeline range slider + query input ── */}
-      <div className="relative z-20 flex-shrink-0 flex flex-col items-center gap-3 pt-2 pb-6 px-6 w-full max-w-4xl mx-auto">
-        {mode !== 'sandbox' && <NarrationSubtitle />}
-        {mode !== 'sandbox' && <PlaybackControls />}
-        <div className="flex flex-col md:flex-row items-center justify-between gap-4 w-full">
-          <div className="flex-1 w-full">
-            <InputBar />
-          </div>
-          <ChalkTray />
-        </div>
-      </div>
+      <Footer />
 
       <NarrationEngine />
       <SettingsPanel isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />

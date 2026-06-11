@@ -101,6 +101,15 @@ input:focus   { outline: none; }
   cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M2 22 L22 2 L24 4 L4 24 Z' fill='%23FF5C8A' stroke='%23DB2777' stroke-width='1'/><circle cx='2' cy='22' r='2' fill='%23FF5C8A'/></svg>") 2 22, pointer !important;
 }
 
+/* Touch Action Resets for drawing without browser interference */
+.cursor-chalk-white,
+.cursor-chalk-cyan,
+.cursor-chalk-yellow,
+.cursor-chalk-pink,
+.cursor-eraser {
+  touch-action: none !important;
+}
+
 /* ─── Animated Lighting & FX ────────────────────────────── */
 @keyframes twinkle {
   0%, 100% { opacity: 0.15; transform: scale(1); }
@@ -227,6 +236,7 @@ input:focus   { outline: none; }
 
 .light-spotlight {
   background: radial-gradient(circle at var(--focus-x, 50%) var(--focus-y, 45%), hsla(210, 40%, 98%, 0.055) 0%, transparent 35%);
+  transition: background 0.1s cubic-bezier(0.1, 0.8, 0.2, 1);
 }
 
 .light-vignette {

@@ -8,6 +8,11 @@ export const NarrationEngine = () => {
   const synth = useRef<SpeechSynthesis | null>(null);
   const currentUtterance = useRef<SpeechSynthesisUtterance | null>(null);
 
+  const lastStepRef = useRef<number>(-1);
+  const lastSpokenCharRef = useRef<number>(0);
+  const speechProgressRef = useRef<number>(0);
+  const lastSpeedRef = useRef<number>(playbackSpeed);
+
   useEffect(() => {
     synth.current = window.speechSynthesis;
     return () => synth.current?.cancel();
@@ -15,20 +20,31 @@ export const NarrationEngine = () => {
 
   useEffect(() => {
     if (!isPlaying || !audioEnabled || !lesson) {
-      synth.current?.pause();
-      return;
-    }
-
-    if (synth.current?.paused) {
-      synth.current.resume();
+      synth.current?.cancel();
+      lastSpokenCharRef.current = speechProgressRef.current;
       return;
     }
 
     const step = lesson.content.timeline[currentStepIndex];
     if (!step) return;
 
-    // Create a new utterance for the current step narration text
-    const utterance = new SpeechSynthesisUtterance(step.narration.text);
+    const isStepChanged = currentStepIndex !== lastStepRef.current;
+    if (isStepChanged) {
+      lastStepRef.current = currentStepIndex;
+      lastSpokenCharRef.current = 0;
+      speechProgressRef.current = 0;
+    }
+
+    lastSpeedRef.current = playbackSpeed;
+
+    const fullText = step.narration.text;
+    const startOffset = lastSpokenCharRef.current;
+    const slicedText = fullText.slice(startOffset);
+
+    // If step is fully spoken, wait for transition
+    if (startOffset >= fullText.length || !slicedText.trim()) return;
+
+    const utterance = new SpeechSynthesisUtterance(slicedText);
     utterance.rate = playbackSpeed;
     
     // Apply custom settings from localStorage if available
@@ -54,6 +70,21 @@ export const NarrationEngine = () => {
     }
 
     currentUtterance.current = utterance;
+    
+    // Karaoke-style boundary word syncing
+    utterance.onboundary = (event) => {
+      if (event.name === 'word') {
+        const absoluteIndex = startOffset + event.charIndex;
+        speechProgressRef.current = absoluteIndex;
+        useChalkStore.getState().setCurrentSpokenCharIndex(absoluteIndex);
+      }
+    };
+
+    utterance.onend = () => {
+      speechProgressRef.current = fullText.length;
+      lastSpokenCharRef.current = 0;
+    };
+
     synth.current?.cancel(); // Stop any active speech
     synth.current?.speak(utterance);
 

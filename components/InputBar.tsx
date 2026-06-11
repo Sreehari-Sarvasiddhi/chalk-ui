@@ -29,15 +29,24 @@ export const InputBar = () => {
   } as const;
   const focusColors = INPUT_FOCUS[boardTheme];
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!topic.trim() || isThinking) return;
     setThinking(true);
-    setTimeout(() => {
-      const generated = generateProceduralLesson(topic);
+    try {
+      const response = await fetch(`/api/generate?topic=${encodeURIComponent(topic)}`);
+      if (!response.ok) throw new Error('API Generation failed');
+      const generated = await response.json();
       setLesson(generated);
       setTopic('');
-    }, 2200);
+    } catch (err) {
+      console.warn('Backend API failed, resorting to client-side compile fallback:', err);
+      const fallback = generateProceduralLesson(topic);
+      setLesson(fallback);
+      setTopic('');
+    } finally {
+      setThinking(false);
+    }
   };
 
   // Keyboard shortcut
